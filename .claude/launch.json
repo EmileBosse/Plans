@@ -6,6 +6,12 @@
       "runtimeExecutable": "python",
       "runtimeArgs": ["-m", "http.server", "8770"],
       "port": 8770
+    },
+    {
+      "name": "plan-api",
+      "runtimeExecutable": "dotnet",
+      "runtimeArgs": ["run", "--project", "api/src/Plan.Api", "--launch-profile", "Plan.Api"],
+      "port": 5204
     }
   ]
 }

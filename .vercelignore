@@ -1,0 +1,7 @@
+# Le front est servi tel quel ; l'API (Railway) et Commun n'ont rien a faire sur Vercel.
+api/
+Commun/
+tools/
+.claude/
+railway.json
+.dockerignore

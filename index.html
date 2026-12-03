@@ -28,15 +28,17 @@
 </div>
 
 <!-- Haut gauche : menu -->
-<button class="fab" id="btnMenu" aria-label="Ouvrir le menu" aria-expanded="false" data-icon="chevDown"></button>
+<button class="fab" id="btnMenu" aria-label="Ouvrir le menu" aria-expanded="false" data-icon="chevDown"><i class="sync-dot" id="syncDot" hidden></i></button>
 
 <div class="menu" id="menu" hidden role="menu">
   <button class="menu-head" id="btnRename" aria-label="Renommer le dessin"><b id="docName">Plan</b><span data-icon="pen"></span></button>
   <div class="menu-status" id="saveStatus">Enregistré automatiquement</div>
+  <div class="menu-status busy" id="syncStatus" aria-live="polite">Synchronisation…</div>
   <button class="menu-item" data-act="new" data-icon="fileNew">Nouveau dessin</button>
   <button class="menu-item" data-act="list" data-icon="folder">Mes dessins</button>
   <button class="menu-item" data-act="import" data-icon="download">Importer un dessin</button>
   <button class="menu-item" data-act="export" data-icon="share">Exporter le dessin</button>
+  <button class="menu-item" data-act="account" data-icon="user"><span class="menu-account" id="accountLabel">Compte</span></button>
   <div class="menu-foot"><button id="btnMenuClose" aria-label="Fermer le menu" data-icon="chevUp"></button></div>
 </div>
 
@@ -97,6 +99,43 @@
   </div>
 </section>
 
+<section class="sheet" id="sheetAccount" hidden aria-label="Compte">
+  <div class="sheet-grab"></div>
+  <div class="sheet-head"><h2>Compte</h2><button data-close aria-label="Fermer" data-icon="x"></button></div>
+  <div class="sheet-body">
+    <div class="account-id"><b id="accName">Non connecté</b><span id="accEmail"></span></div>
+    <div class="menu-status busy" id="accSync">Synchronisation…</div>
+    <button class="opt" id="btnSyncNow"><span data-icon="sync"></span><div><b>Synchroniser maintenant</b><span>Envoyer vos dessins et recevoir ceux de la compagnie</span></div></button>
+    <button class="opt" id="btnPassword"><span data-icon="key"></span><div><b>Changer le mot de passe</b><span>Au moins 10 caractères</span></div></button>
+    <button class="opt opt-danger" id="btnLogout"><span data-icon="logout"></span><div><b>Se déconnecter</b><span>Les dessins sont envoyés, puis retirés de cet appareil</span></div></button>
+  </div>
+</section>
+
+<!-- Connexion (obligatoire une première fois) et changement de mot de passe -->
+<div class="auth" id="auth" hidden>
+  <form class="auth-card" id="loginForm" novalidate>
+    <img class="auth-logo" src="icons/icon.svg" alt="">
+    <h1>Plans</h1>
+    <p class="auth-sub">Connectez-vous pour retrouver vos dessins sur tous vos appareils et les partager avec votre équipe.</p>
+    <p class="auth-note" id="loginNote" hidden></p>
+    <label>Courriel<input id="loginEmail" type="email" autocomplete="username" inputmode="email" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+    <label>Mot de passe<input id="loginPassword" type="password" autocomplete="current-password"></label>
+    <div class="auth-err" id="loginErr" role="alert" hidden></div>
+    <button type="submit" class="auth-btn" id="loginBtn">Se connecter</button>
+    <p class="auth-foot">Après cette première connexion, l’app fonctionne aussi sans réseau.</p>
+  </form>
+  <form class="auth-card" id="pwdForm" novalidate hidden>
+    <h1 id="pwdTitle">Changer le mot de passe</h1>
+    <p class="auth-sub" id="pwdSub"></p>
+    <label id="pwdCurrentRow">Mot de passe actuel<input id="pwdCurrent" type="password" autocomplete="current-password"></label>
+    <label>Nouveau mot de passe<input id="pwdNew" type="password" autocomplete="new-password"></label>
+    <label>Confirmer le nouveau mot de passe<input id="pwdConfirm" type="password" autocomplete="new-password"></label>
+    <div class="auth-err" id="pwdErr" role="alert" hidden></div>
+    <button type="submit" class="auth-btn" id="pwdBtn">Enregistrer</button>
+    <button type="button" class="auth-link" id="pwdCancel">Annuler</button>
+  </form>
+</div>
+
 <div class="dlg-wrap" id="dlg" hidden>
   <form class="dlg" id="dlgForm">
     <label for="dlgInput" id="dlgTitle">Ajouter du texte</label>
@@ -112,6 +151,8 @@
 <input type="file" id="fileIn" accept="image/*,.json,application/json" hidden>
 <div id="toast" hidden></div>
 
+<script src="config.js"></script>
+<script src="session.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

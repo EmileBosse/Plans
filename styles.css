@@ -72,6 +72,15 @@ button{font-family:inherit;color:inherit;touch-action:manipulation;cursor:pointe
 .menu-status{padding:0 16px 12px;font-size:12.5px;color:var(--muted);display:flex;align-items:center;gap:6px}
 .menu-status::before{content:"";width:7px;height:7px;border-radius:50%;background:#12b76a;flex:none}
 .menu-status.warn::before{background:#f79009}
+.menu-status.busy::before{background:var(--accent);animation:pulse 1s ease-in-out infinite alternate}
+.menu-status.err::before{background:var(--danger)}
+#syncStatus{margin-top:-6px}
+@keyframes pulse{from{opacity:.35}}
+.menu-account{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Pastille de synchro sur le bouton du menu (en attente, hors ligne, conflit) */
+.sync-dot{position:absolute;top:3px;right:3px;width:12px;height:12px;border-radius:50%;background:#f79009;box-shadow:0 0 0 2px #fff}
+.sync-dot.err{background:var(--danger)}
 .menu-item{display:flex;align-items:center;gap:14px;width:100%;min-height:56px;border:0;border-top:1px solid var(--line);background:none;padding:0 18px;font-size:16.5px;font-weight:500;text-align:left}
 .menu-item svg{width:22px;height:22px;color:var(--muted)}
 .menu-item:active{background:var(--soft)}
@@ -105,6 +114,9 @@ button{font-family:inherit;color:inherit;touch-action:manipulation;cursor:pointe
 .card-open img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;background:#fff;border-bottom:1px solid var(--line)}
 .card-name{display:block;padding:9px 48px 0 11px;font-size:14.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .card-date{display:block;padding:2px 48px 10px 11px;font-size:12px;color:var(--muted)}
+.card-author{display:block;margin-top:-8px;padding:0 48px 10px 11px;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card-flag{display:inline-block;margin-left:6px;padding:0 6px;border-radius:6px;background:#fef0c7;color:#93370d;font-size:11px;font-weight:600}
+.card-flag.warn{background:#fee4e2;color:#b42318}
 .card-del{position:absolute;right:2px;bottom:2px;width:44px;height:44px;border:0;background:none;display:grid;place-items:center;color:var(--muted)}
 .card-del svg{width:19px;height:19px}
 .empty{color:var(--muted);text-align:center;padding:30px 10px}
@@ -112,6 +124,30 @@ button{font-family:inherit;color:inherit;touch-action:manipulation;cursor:pointe
 .opt>svg{width:28px;height:28px;flex:none;color:var(--accent)}
 .opt b{display:block;font-size:16.5px}
 .opt span{display:block;font-size:13px;color:var(--muted);margin-top:2px}
+.opt-danger b{color:var(--danger)}
+.opt-danger>span svg{color:var(--danger)}
+.account-id{padding:2px 4px 6px}
+.account-id b{display:block;font-size:17px}
+.account-id span{display:block;font-size:14px;color:var(--muted);margin-top:2px}
+#accSync{padding:4px 4px 14px}
+
+/* Connexion et mot de passe : plein écran, par-dessus le dessin */
+.auth{position:fixed;inset:0;z-index:20;background:var(--soft);overflow:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;
+  display:flex;justify-content:center;align-items:flex-start;padding:calc(var(--safe-t) + 48px) 16px calc(var(--safe-b) + 24px)}
+.auth-card{width:min(400px,100%);background:#fff;border:1px solid var(--line);border-radius:24px;box-shadow:var(--shadow);padding:24px 20px 18px}
+.auth-logo{display:block;width:64px;height:64px;border-radius:16px;margin:0 auto 10px}
+.auth-card h1{margin:0 0 6px;font-size:24px;text-align:center}
+.auth-sub{margin:0 0 16px;font-size:14.5px;line-height:1.4;color:var(--muted);text-align:center}
+.auth-note{margin:0 0 16px;padding:10px 12px;border-radius:12px;background:#ecfdf3;color:#05603a;font-size:14px;line-height:1.35}
+.auth-card label{display:block;font-size:14px;font-weight:600;margin:0 2px 12px}
+.auth-card input{display:block;width:100%;margin-top:6px;font:inherit;font-size:17px;font-weight:400;border:1.5px solid var(--line);border-radius:12px;
+  padding:11px 12px;outline:none;background:#fff;color:var(--ink);-webkit-user-select:text;user-select:text}
+.auth-card input:focus{border-color:var(--accent)}
+.auth-err{margin:0 2px 12px;padding:10px 12px;border-radius:12px;background:#fef3f2;color:#b42318;font-size:14px;line-height:1.35}
+.auth-btn{display:block;width:100%;height:50px;border:0;border-radius:14px;background:var(--accent);color:#fff;font-size:16.5px;font-weight:600;margin-top:4px}
+.auth-btn:disabled{opacity:.6}
+.auth-link{display:block;width:100%;height:44px;border:0;background:none;color:var(--muted);font-size:15px;font-weight:600;margin-top:6px}
+.auth-foot{margin:14px 0 0;font-size:12.5px;color:var(--muted);text-align:center}
 
 /* Dialogue texte / cote / renommer */
 .dlg-wrap{position:fixed;inset:0;z-index:10;background:rgba(16,24,40,.38);display:flex;justify-content:center;align-items:flex-start;padding:calc(var(--safe-t) + 70px) 16px 0}
@@ -129,5 +165,5 @@ button{font-family:inherit;color:inherit;touch-action:manipulation;cursor:pointe
 #hint svg{width:44px;height:44px;margin-bottom:8px}
 #hint b{display:block;color:#667085;font-size:17px;margin-bottom:4px}
 #hint span{font-size:14.5px;line-height:1.4}
-#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--safe-b) + 16px + var(--tb-h) + 14px);width:max-content;
+#toast{position:fixed;z-index:30;left:50%;transform:translateX(-50%);bottom:calc(var(--safe-b) + 16px + var(--tb-h) + 14px);width:max-content;
   max-width:calc(100vw - 32px);background:var(--ink);color:#fff;border-radius:14px;padding:11px 16px;font-size:14.5px;line-height:1.35;text-align:center;box-shadow:var(--shadow);pointer-events:none;animation:fade .18s}

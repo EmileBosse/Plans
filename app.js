@@ -28,7 +28,11 @@ const I = {
   group:'<rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/><path d="M11 7h3a3 3 0 013 3v3M13 17h-3a3 3 0 01-3-3v-3"/>',
   ungroup:'<rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/><path d="M15 4l5 5M20 4l-5 5"/>',
   image:'<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>',
-  file:'<path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/>'
+  file:'<path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/>',
+  user:'<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0116 0"/>',
+  logout:'<path d="M15 4h3a2 2 0 012 2v12a2 2 0 01-2 2h-3M10 17l-5-5 5-5M5 12h11"/>',
+  sync:'<path d="M20 11a8 8 0 00-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0014.3 4.9L20 16M20 20v-4h-4"/>',
+  key:'<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/>'
 };
 const svg = p => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
 document.querySelectorAll('[data-icon]').forEach(el => el.insertAdjacentHTML('afterbegin', svg(I[el.dataset.icon])));
@@ -43,7 +47,7 @@ const COLORS = [
   ['#16a34a','Vert'],['#2563eb','Bleu'],['#7c3aed','Violet'],['#92400e','Brun'],['#ffffff','Blanc (efface)']
 ];
 const WIDTHS = [[2,'Fin'],[4,'Moyen'],[8,'Épais']];
-const GRID = 20, CUR = 'plans.current', PREFS = 'plans.prefs';
+const GRID = 20, CUR = 'plans.current', PREFS = 'plans.prefs', APP_VERSION = '2026.12.03';
 const DEVICE = /iPhone/.test(navigator.userAgent) ? 'cet iPhone' : /iPad/.test(navigator.userAgent) ? 'cet iPad' : 'cet appareil';
 
 /* ---------- État ---------- */
@@ -54,7 +58,9 @@ const view = {x:W/2, y:H/2, s:1};
 let objs = [], hist = [], fut = [], draft = null, action = null, gesture = null, textAt = null;
 // sel : les éléments sélectionnés (un groupe uni est toujours sélectionné en entier)
 const S = {tool:'pen', shape:'line', color:COLORS[0][0], width:4, grid:false, sel:[]};
-let doc = null, lastSaved = null, saveTimer = null, saveOk = true, shapeTipShown = false, moveTipShown = false;
+// unsaved : le dessin ouvert a changé depuis le dernier enregistrement (sinon rien n'est réécrit,
+// et rien n'est renvoyé au serveur)
+let doc = null, lastSaved = null, saveTimer = null, saveOk = true, unsaved = false, shapeTipShown = false, moveTipShown = false;
 const pointers = new Map();
 
 /* ---------- Stockage ---------- */
@@ -64,12 +70,22 @@ const LS = {
   get(k){ try { return JSON.parse(localStorage.getItem(k)); } catch(e){ return null; } },
   set(k,v){ try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch(e){ return false; } }
 };
+// Un enregistrement : {id, name, created, updated, objs, thumb} et, pour la synchro,
+//   attente   1 = à envoyer, 2 = refusé par le serveur (pas renvoyé avant une modification), 0/absent = à jour
+//   version   compteur local des modifications (un envoi ne démarque que la version qu'il a envoyée)
+//   rev       révision serveur connue ; auteur, modifiePar : noms venus du serveur
+//   supprime  pierre tombale locale, en attente du DELETE ; rejet : message du refus
+// Version 2 de la base : ajoute l'index « attente » (les dessins de la version 1 sont gardés tels quels).
+const ATTENTE = 1, REFUSE = 2;
 const DB = (() => {
   let conn;
   const open = () => conn || (conn = new Promise((res, rej) => {
-    const r = indexedDB.open('plans', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('docs', {keyPath:'id'});
-    r.onsuccess = () => res(r.result);
+    const r = indexedDB.open('plans', 2);
+    r.onupgradeneeded = e => {
+      const s = e.oldVersion < 1 ? r.result.createObjectStore('docs', {keyPath:'id'}) : r.transaction.objectStore('docs');
+      if (!s.indexNames.contains('attente')) s.createIndex('attente', 'attente');
+    };
+    r.onsuccess = () => { r.result.onversionchange = () => { r.result.close(); conn = null; }; res(r.result); };
     r.onerror = () => { conn = null; rej(r.error); };
   }));
   const run = async (mode, fn) => {
@@ -84,7 +100,19 @@ const DB = (() => {
     get: id => run('readonly', s => s.get(id)),
     all: () => run('readonly', s => s.getAll()),
     put: d => run('readwrite', s => s.put(d)),
-    del: id => run('readwrite', s => s.delete(id))
+    del: id => run('readwrite', s => s.delete(id)),
+    clear: () => run('readwrite', s => s.clear()),
+    // lecture et écriture dans la même transaction : fn(ancien) rend le nouvel enregistrement,
+    // null pour l'effacer, undefined pour ne rien changer
+    maj: (id, fn) => run('readwrite', s => {
+      const g = s.get(id);
+      g.onsuccess = () => { const r = fn(g.result); if (r === null) s.delete(id); else if (r) s.put(r); };
+      return g;
+    }),
+    // identifiants seulement : les dessins à envoyer peuvent porter des photos
+    keysWith: v => run('readonly', s => s.index('attente').getAllKeys(v)),
+    count: range => run('readonly', s => s.index('attente').count(range)),
+    keys: () => run('readonly', s => s.getAllKeys())
   };
 })();
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
@@ -92,7 +120,10 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist().
 const ser = list => JSON.stringify(list, (k,v) => k === '_img' ? undefined : v);
 const deser = s => JSON.parse(s).map(hydrate);
 function hydrate(o){
-  if (o.t === 'image' && !o._img){ const im = new Image(); im.onload = render; im.src = o.src; o._img = im; }
+  // seulement des images intégrées : un dessin reçu d'un collègue ne charge rien d'ailleurs
+  if (o.t === 'image' && !o._img && typeof o.src === 'string' && o.src.startsWith('data:image/')){
+    const im = new Image(); im.onload = render; im.src = o.src; o._img = im;
+  }
   return o;
 }
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,6);
@@ -103,19 +134,22 @@ const fmtDate = ts => new Date(ts).toDateString() === new Date().toDateString()
   : new Date(ts).toLocaleDateString('fr-CA',{day:'numeric',month:'short'});
 const esc = s => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-function scheduleSave(){ clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 400); }
-// force : enregistrer même un dessin vide jamais enregistré (ex. après un renommage)
+function scheduleSave(){ unsaved = true; clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 400); }
+// force : enregistrer même un dessin vide jamais enregistré, ou inchangé (ex. après un renommage)
+// Chaque enregistrement marque le dessin « à envoyer » ; la synchro part 2 s après la dernière modification.
 function saveNow(force){
   clearTimeout(saveTimer);
-  if (!doc || (!objs.length && !doc.stored && !force)) return Promise.resolve(true);
+  if (!doc || (!unsaved && !force) || (!objs.length && !doc.stored && !force)) return Promise.resolve(true);
+  unsaved = false;
   const rec = {id:doc.id, name:doc.name, created:doc.created, updated:Date.now(), objs:JSON.parse(ser(objs)), thumb:thumbOf(objs)};
   doc.stored = true;
   LS.set(CUR, doc.id);
-  return DB.put(rec).then(() => { lastSaved = rec.updated; saveOk = true; updateStatus(); return true; }, () => {
-    saveOk = false; updateStatus();
-    toast('Espace de stockage plein — exportez puis supprimez d’anciens dessins.');
-    return false;
-  });
+  return DB.maj(rec.id, old => ({...(old || {}), ...rec, supprime:false, rejet:null, attente:ATTENTE, version:((old && old.version) || 0) + 1}))
+    .then(() => { lastSaved = rec.updated; saveOk = true; updateStatus(); Sync.planifier(2000); return true; }, () => {
+      unsaved = true; saveOk = false; updateStatus();
+      toast('Espace de stockage plein — exportez puis supprimez d’anciens dessins.');
+      return false;
+    });
 }
 function updateStatus(){
   const el = $('saveStatus');
@@ -127,6 +161,7 @@ function updateStatus(){
 function openDoc(d, stored = true){
   doc = {id:d.id, name:d.name, created:d.created || Date.now(), stored};
   objs = (d.objs || []).map(o => hydrate({...o}));
+  unsaved = false;
   hist = []; fut = []; S.sel = []; lastSaved = stored ? d.updated || null : null;
   if (stored) LS.set(CUR, doc.id);
   fitView(); updateUI(); updateStatus(); render();
@@ -546,7 +581,7 @@ $('btnUngroup').addEventListener('click', () => {
   S.sel.forEach(o => delete o.g); changed();
 });
 addEventListener('keydown', e => {
-  if (!$('dlg').hidden) return;
+  if (!$('dlg').hidden || !$('auth').hidden) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z'){ e.preventDefault(); e.shiftKey ? redo() : undo(); }
   if ((e.key === 'Delete' || e.key === 'Backspace') && S.sel.length) $('btnDel').click();
   if (e.key === 'Escape'){ closeOverlays(); closeSheets(); }
@@ -586,10 +621,10 @@ $('btnRename').addEventListener('click', async () => {
 $('menu').addEventListener('click', e => {
   const act = e.target.closest('[data-act]'); if (!act) return;
   closeOverlays();
-  ({new:actNew, list:openList, import:() => $('fileIn').click(), export:() => openSheet('sheetExport')})[act.dataset.act]();
+  ({new:actNew, list:openList, import:() => $('fileIn').click(), export:() => openSheet('sheetExport'), account:openAccount})[act.dataset.act]();
 });
 function openSheet(id){ closeOverlays(); $('scrim').hidden = false; $(id).hidden = false; }
-function closeSheets(){ $('scrim').hidden = true; ['sheetList','sheetExport'].forEach(id => $(id).hidden = true); }
+function closeSheets(){ $('scrim').hidden = true; ['sheetList','sheetExport','sheetAccount'].forEach(id => $(id).hidden = true); }
 $('scrim').addEventListener('click', closeSheets);
 document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', closeSheets));
 
@@ -600,19 +635,28 @@ async function actNew(){
   if (had) toast('Nouveau dessin — le précédent est gardé dans « Mes dessins ».');
 }
 
-/* Mes dessins */
+/* Mes dessins (ceux de la compagnie, reçus par la synchro, et ceux de cet appareil) */
 let listed = [];
 async function openList(){
   await saveNow();
-  try { listed = (await DB.all()).sort((a,b) => b.updated - a.updated); }
-  catch(err){ listed = []; toast('Impossible de lire les dessins enregistrés.'); }
-  $('cards').innerHTML = listed.length ? listed.map(d => `
-    <div class="card${doc && d.id === doc.id ? ' current' : ''}">
-      <button class="card-open" data-open="${d.id}"><img src="${d.thumb}" alt=""><span class="card-name">${esc(d.name)}</span>
-        <span class="card-date">${doc && d.id === doc.id ? 'Ouvert maintenant' : fmtDate(d.updated)}</span></button>
-      <button class="card-del" data-del="${d.id}" aria-label="Supprimer ${esc(d.name)}">${svg(I.trash)}</button>
-    </div>`).join('') : '<p class="empty">Aucun dessin enregistré pour l’instant.</p>';
+  await renderList();
   if ($('sheetList').hidden) openSheet('sheetList');
+  Sync.lancer();
+}
+async function renderList(){
+  try { listed = (await DB.all()).filter(d => !d.supprime).sort((a,b) => b.updated - a.updated); }
+  catch(err){ listed = []; toast('Impossible de lire les dessins enregistrés.'); }
+  $('cards').innerHTML = listed.length ? listed.map(d => {
+    const by = d.modifiePar && d.modifiePar !== d.auteur ? `${d.auteur} · modifié par ${d.modifiePar}` : d.auteur || '';
+    const flag = d.attente === REFUSE ? '<span class="card-flag warn">Non envoyé</span>'
+      : d.attente === ATTENTE ? '<span class="card-flag">À envoyer</span>' : '';
+    return `
+    <div class="card${doc && d.id === doc.id ? ' current' : ''}">
+      <button class="card-open" data-open="${esc(d.id)}"><img src="${esc(d.thumb || '')}" alt=""><span class="card-name">${esc(d.name)}</span>
+        <span class="card-date">${doc && d.id === doc.id ? 'Ouvert maintenant' : fmtDate(d.updated)}${flag}</span>
+        ${by ? `<span class="card-author">${esc(by)}</span>` : ''}</button>
+      <button class="card-del" data-del="${esc(d.id)}" aria-label="Supprimer ${esc(d.name)}">${svg(I.trash)}</button>
+    </div>`; }).join('') : '<p class="empty">Aucun dessin enregistré pour l’instant.</p>';
 }
 $('cards').addEventListener('click', async e => {
   const o = e.target.closest('[data-open]'), d = e.target.closest('[data-del]');
@@ -622,10 +666,14 @@ $('cards').addEventListener('click', async e => {
   }
   if (d){
     const found = listed.find(x => x.id === d.dataset.del);
-    if (!found || !confirm(`Supprimer « ${found.name} » ? Cette action est définitive.`)) return;
-    await DB.del(found.id).catch(() => {});
+    if (!found || !confirm(`Supprimer « ${found.name} » ? Il disparaîtra aussi des autres appareils de la compagnie. Cette action est définitive.`)) return;
+    // pierre tombale locale : le DELETE part à la prochaine synchro (un dessin jamais envoyé
+    // reçoit un DELETE sans effet, ce qui couvre aussi un envoi encore en cours)
+    await DB.maj(found.id, r => r && {id:r.id, name:r.name, created:r.created, updated:Date.now(), objs:[], thumb:'',
+      rev:r.rev, auteur:r.auteur, modifiePar:r.modifiePar, supprime:true, rejet:null, attente:ATTENTE, version:(r.version || 0) + 1}).catch(() => {});
     if (doc && found.id === doc.id){ doc.stored = false; objs = []; newDoc(); }
-    openList();
+    Sync.planifier(500);
+    renderList();
   }
 });
 
@@ -696,6 +744,244 @@ $('fileIn').addEventListener('change', async e => {
 let toastTimer;
 function toast(msg){ const t = $('toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => t.hidden = true, 3200); }
 
+/* ---------- Compte et synchro (session.js, doc/architecture.md §8.5) ---------- */
+// Hors ligne d'abord : IndexedDB reste la source de l'app. Les dessins sont partagés dans la
+// compagnie ; le dernier enregistrement gagne, par dessin.
+Session.configurer({prefixe:'plans.', application:'plan', nomApp:'Plans', appVersion:APP_VERSION});
+const ID_OK = /^[A-Za-z0-9_-]{1,64}$/;
+const iso = ts => new Date(ts || Date.now()).toISOString();
+const plural = (n, un, plusieurs) => n > 1 ? plusieurs : un;
+
+const Sync = Session.synchro('dessins', {
+  tailleMax: 40 * 1024 * 1024,
+  avant: () => saveNow(),
+  enAttente: () => DB.keysWith(ATTENTE),
+  async preparer(id){
+    const r = await DB.get(id);
+    if (!r || r.attente !== ATTENTE) return null;
+    const el = {id, version:r.version || 0};
+    if (r.supprime) return {...el, supprime:true};
+    return {...el, corps:{nom:(r.name || '').trim() || 'Plan sans nom', creeLe:iso(r.created), modifieLe:iso(r.updated),
+                          objs:r.objs || [], vignette:r.thumb || null}};
+  },
+  async envoye(el, res){
+    await DB.maj(el.id, r => {
+      if (!r) return;
+      r.rev = Math.max(r.rev || 0, res.revision); r.auteur = res.auteur; r.modifiePar = res.modifiePar;
+      if ((r.version || 0) === el.version && r.attente === ATTENTE) r.attente = 0;   // modifié pendant l'envoi : repartira
+      return r;
+    });
+  },
+  supprime: el => DB.maj(el.id, r => r && r.supprime && (r.version || 0) === el.version ? null : undefined),
+  async refuse(el, e){
+    const msg = e.status === 413 ? 'Dessin trop volumineux pour être synchronisé (40 Mo au plus, photos comprises).' : e.message;
+    await DB.maj(el.id, r => {
+      if (!r || (r.version || 0) !== el.version) return;
+      if (r.supprime) return null;
+      return {...r, attente:REFUSE, rejet:msg};
+    });
+    if (doc && doc.id === el.id) toast(msg);
+  },
+  async appliquer(elements){
+    let touched = false;
+    for (const el of elements){
+      if (!ID_OK.test(el.id || '')) continue;
+      const local = await DB.get(el.id);
+      // une copie locale marquée gagnera en partant ; une révision déjà connue est un doublon
+      if (local && (local.attente || (local.rev || 0) >= el.revision)) continue;
+      if (el.supprime){
+        if (!local) continue;
+        let gone = false;
+        await DB.maj(el.id, r => { if (!r || r.attente) return; gone = true; return null; });
+        if (gone){
+          touched = true;
+          if (doc && doc.id === el.id && !unsaved){ newDoc(); toast(`« ${local.name} » a été supprimé par ${el.modifiePar}.`); }
+        }
+        continue;
+      }
+      // tiré en entier pour être disponible hors ligne
+      let d;
+      try { d = await Session.api('GET', '/dessins/' + encodeURIComponent(el.id), undefined, {delai:180000}); }
+      catch(e){ if (e.status === 404) continue; throw e; }
+      const rec = {id:d.id, name:d.nom, created:Date.parse(d.creeLe) || Date.now(), updated:Date.parse(d.editeLe || d.modifieLe) || Date.now(),
+                   objs:Array.isArray(d.objs) ? d.objs : [], thumb:d.vignette || '', rev:d.revision, auteur:d.auteur,
+                   modifiePar:d.modifiePar, attente:0, supprime:false, rejet:null};
+      let written = false;
+      await DB.maj(el.id, r => {
+        if (r && (r.attente || (r.rev || 0) >= rec.rev)) return;
+        written = true; return {...rec, version:(r && r.version) || 0};
+      });
+      if (written){ touched = true; reloadIfOpen(rec); }
+    }
+    if (touched && !$('sheetList').hidden) renderList();
+  },
+  compter: () => DB.count(IDBKeyRange.bound(ATTENTE, REFUSE)),
+  compterRefuses: () => DB.count(IDBKeyRange.only(REFUSE)),
+  // premier login : les dessins d'avant la connexion deviennent ceux de la compagnie
+  async adopter(){
+    await saveNow();
+    for (const id of await DB.keys()){
+      const r = await DB.get(id);
+      if (!r) continue;
+      if (ID_OK.test(id)){
+        await DB.maj(id, x => x && (x.supprime ? null : {...x, attente:ATTENTE, rejet:null, rev:0, version:(x.version || 0) + 1}));
+        continue;
+      }
+      const nid = uid();                                // identifiant que le serveur refuserait : on le remplace
+      await DB.put({...r, id:nid, attente:ATTENTE, rejet:null, rev:0, version:(r.version || 0) + 1});
+      await DB.del(id);
+      if (LS.get(CUR) === id) LS.set(CUR, nid);
+      if (doc && doc.id === id) doc.id = nid;
+    }
+  },
+  // déconnexion ou compagnie différente : plus rien de l'ancienne compagnie sur l'appareil
+  async effacer(){
+    clearTimeout(saveTimer); unsaved = false;
+    await DB.clear();
+    try { localStorage.removeItem(CUR); } catch(e){}
+    newDoc();
+  }
+});
+
+// Un dessin ouvert, non modifié ici, est remplacé par la version reçue (sans toucher à la vue).
+function reloadIfOpen(rec){
+  if (!doc || doc.id !== rec.id || unsaved || action || draft || gesture || pointers.size) return;
+  doc.name = rec.name; doc.created = rec.created; doc.stored = true;
+  objs = rec.objs.map(o => hydrate({...o})); hist = []; fut = []; S.sel = []; lastSaved = rec.updated;
+  updateUI(); updateStatus(); render();
+  toast(`Dessin mis à jour par ${rec.modifiePar || 'un collègue'}.`);
+}
+
+function showSync(e){
+  const on = Session.connecte(), waiting = Math.max(0, e.attente - e.refuses);
+  let cls = 'ok', txt;
+  if (!on){ cls = 'warn'; txt = 'Non connecté — dessins gardés sur cet appareil'; }
+  else if (e.phase === 'sync'){ cls = 'busy'; txt = 'Synchronisation…'; }
+  else if (e.phase === 'horsligne'){ cls = 'warn'; txt = waiting ? `Hors ligne — ${waiting} en attente` : 'Hors ligne'; }
+  else if (e.phase === 'erreur'){ cls = 'err'; txt = e.message || 'Synchronisation impossible'; }
+  else if (e.refuses){ cls = 'err'; txt = `Conflit — ${e.refuses} ${plural(e.refuses, 'dessin non envoyé', 'dessins non envoyés')}`; }
+  else if (waiting){ cls = 'warn'; txt = `${waiting} en attente d’envoi`; }
+  else if (e.derniere){ txt = `Synchronisé à ${fmtTime(e.derniere)}`; }
+  else { cls = 'busy'; txt = 'Synchronisation…'; }
+  for (const id of ['syncStatus', 'accSync']){ const el = $(id); el.className = 'menu-status ' + cls; el.textContent = txt; }
+  const dot = $('syncDot');
+  dot.hidden = cls === 'ok' || cls === 'busy';
+  dot.className = 'sync-dot ' + cls;
+}
+Sync.surEtat(showSync);
+
+function updateAccount(){
+  const u = Session.utilisateur();
+  $('accountLabel').textContent = u ? u.fullName || u.email : 'Compte';
+  $('accName').textContent = u ? u.fullName || u.email : 'Non connecté';
+  $('accEmail').textContent = u ? u.email : '';
+}
+Session.surSession(updateAccount);
+Session.surExpiration(() => showLogin('Session expirée — reconnectez-vous.'));
+
+function openAccount(){ updateAccount(); openSheet('sheetAccount'); Sync.recompter(); }
+$('btnSyncNow').addEventListener('click', () => Sync.lancer());
+$('btnPassword').addEventListener('click', () => { closeSheets(); showPassword(false); });
+$('btnLogout').addEventListener('click', logout);
+
+async function logout(){
+  closeSheets();
+  toast('Envoi des dessins en attente…');
+  const ok = await Session.deconnecter({confirmer:n => confirm(
+    `${n} ${plural(n, 'dessin n’a', 'dessins n’ont')} pas pu être ${plural(n, 'envoyé', 'envoyés')}. ` +
+    `En vous déconnectant, ${plural(n, 'il sera effacé', 'ils seront effacés')} de ${DEVICE}. Se déconnecter quand même ?`)});
+  if (ok){ showLogin(); toast('Déconnecté — les dessins ont été retirés de cet appareil.'); }
+}
+
+/* Écrans de connexion et de changement de mot de passe (par-dessus l'app) */
+let tempPassword = '';                                   // mot de passe temporaire tapé au login, en mémoire seulement
+function authError(id, msg){ $(id).textContent = msg || ''; $(id).hidden = !msg; }
+function busy(id, on, label){ $(id).disabled = on; $(id).textContent = label; }
+function showAuth(form){
+  closeOverlays(); closeSheets();
+  $('auth').hidden = false;
+  $('loginForm').hidden = form !== 'login'; $('pwdForm').hidden = form !== 'pwd';
+}
+function showLogin(msg){
+  Sync.arreter();
+  showAuth('login');
+  $('loginEmail').value = Session.dernierCourriel();
+  $('loginPassword').value = '';
+  authError('loginErr', msg);
+  updateAccount();
+  // un appareil qui avait déjà des dessins avant la connexion : les rassurer
+  (Session.proprietaire() ? Promise.resolve([]) : DB.keys().catch(() => [])).then(ids => {
+    const n = ids.length;
+    $('loginNote').hidden = !n;
+    $('loginNote').textContent = n ? `${n} ${plural(n, 'dessin est', 'dessins sont')} déjà sur ${DEVICE} : ` +
+      `${plural(n, 'il sera conservé et partagé', 'ils seront conservés et partagés')} avec votre compagnie.` : '';
+  });
+}
+function showPassword(forced){
+  showAuth('pwd');
+  const f = $('pwdForm'); f.dataset.forced = forced ? '1' : '';
+  $('pwdTitle').textContent = forced ? 'Choisissez votre mot de passe' : 'Changer le mot de passe';
+  $('pwdSub').textContent = forced
+    ? 'Le mot de passe reçu est temporaire. Choisissez le vôtre avant de continuer (10 caractères au minimum).'
+    : 'Au moins 10 caractères, différent du mot de passe actuel.';
+  $('pwdCurrent').value = forced ? tempPassword : '';
+  $('pwdCurrentRow').hidden = forced && !!tempPassword;
+  $('pwdNew').value = ''; $('pwdConfirm').value = '';
+  $('pwdCancel').textContent = forced ? 'Se déconnecter' : 'Annuler';
+  authError('pwdErr', '');
+}
+function enterApp(){
+  tempPassword = '';
+  $('auth').hidden = true;
+  updateAccount();
+  Session.demarrer();
+}
+$('loginForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const email = $('loginEmail').value.trim(), pwd = $('loginPassword').value;
+  if (!email || !pwd){ authError('loginErr', 'Entrez votre courriel et votre mot de passe.'); return; }
+  authError('loginErr', '');
+  busy('loginBtn', true, 'Connexion…');
+  try {
+    await saveNow();
+    const s = await Session.connecter(email, pwd, {confirmerEffacement:n => confirm(
+      `Ce compte appartient à une autre compagnie. ${n} ${plural(n, 'dessin de cet appareil n’a', 'dessins de cet appareil n’ont')} ` +
+      `pas été ${plural(n, 'envoyé', 'envoyés')} et ${plural(n, 'sera effacé', 'seront effacés')}. Continuer ?`)});
+    if (s.mustChangePassword){ tempPassword = pwd; showPassword(true); }
+    else enterApp();
+  } catch(err){ authError('loginErr', err.message); }
+  finally { busy('loginBtn', false, 'Se connecter'); }
+});
+$('pwdForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const forced = !!$('pwdForm').dataset.forced, cur = $('pwdCurrent').value, nw = $('pwdNew').value;
+  if (!cur){ $('pwdCurrentRow').hidden = false; authError('pwdErr', 'Entrez votre mot de passe actuel.'); return; }
+  if (nw.length < 10){ authError('pwdErr', 'Le nouveau mot de passe doit faire au moins 10 caractères.'); return; }
+  if (nw !== $('pwdConfirm').value){ authError('pwdErr', 'Les deux mots de passe ne correspondent pas.'); return; }
+  if (nw === cur){ authError('pwdErr', 'Le nouveau mot de passe doit être différent de l’actuel.'); return; }
+  authError('pwdErr', '');
+  busy('pwdBtn', true, 'Enregistrement…');
+  try {
+    await Session.changerMotDePasse(cur, nw);
+    toast('Mot de passe enregistré.');
+    if (forced) enterApp(); else { $('auth').hidden = true; tempPassword = ''; }
+  } catch(err){
+    const er = err.erreurs || {};
+    if (er.currentPassword) $('pwdCurrentRow').hidden = false;
+    if (!err.status || err.status !== 401) authError('pwdErr', (er.currentPassword || er.newPassword || [])[0] || err.message);
+  } finally { busy('pwdBtn', false, 'Enregistrer'); }
+});
+$('pwdCancel').addEventListener('click', () => {
+  if ($('pwdForm').dataset.forced) logout(); else $('auth').hidden = true;
+});
+
+function startSession(){
+  updateAccount();
+  if (!Session.connecte()) return showLogin();
+  if (Session.doitChangerMotDePasse()) return showPassword(true);
+  Session.assurerProprietaire().catch(() => {}).then(() => Session.demarrer());
+}
+
 /* ---------- Démarrage ---------- */
 const prefs = LS.get(PREFS);
 if (prefs){
@@ -710,7 +996,8 @@ updateUI(); resize();
 (async () => {
   let cur = null;
   try { const id = LS.get(CUR); if (id) cur = await DB.get(id); } catch(err){ /* IndexedDB indisponible : on dessine quand même */ }
-  cur ? openDoc(cur) : newDoc();
+  cur && !cur.supprime ? openDoc(cur) : newDoc();
+  startSession();
 })();
 addEventListener('pagehide', () => saveNow());
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); });

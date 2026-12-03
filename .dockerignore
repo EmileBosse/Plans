@@ -1,0 +1,12 @@
+# Contexte = racine du depot. Seuls api/ (src, db/migrations, props) et Commun/src servent a
+# l'image : le front statique, les icones et les tests restent dehors.
+*
+!api
+!Commun
+**/bin
+**/obj
+**/.vs
+**/.env
+api/tests
+Commun/.git
+Commun/tests

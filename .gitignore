@@ -1,1 +1,7 @@
 mockups/
+bin/
+obj/
+.vs/
+*.user
+.env
+TestResults/
